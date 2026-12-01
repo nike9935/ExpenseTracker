@@ -3,39 +3,214 @@ package com.example.expensetracker
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.viewModels
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.IntentSenderRequest
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.auth.api.identity.RevokeAccessRequest
+import com.google.android.gms.common.api.Scope
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.expensetracker.data.TransactionEntity
+import java.math.BigDecimal
+import java.text.NumberFormat
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); setContent { ExpenseHome() } }
+    private val model by viewModels<ExpenseViewModel>()
+    override fun onCreate(savedInstanceState:Bundle?) { super.onCreate(savedInstanceState); setContent { LedgerApp(model) } }
 }
 
-@Composable
-private fun ExpenseHome() {
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun LedgerApp(model:ExpenseViewModel) {
     var tab by remember { mutableStateOf("Overview") }
-    MaterialTheme {
-        Scaffold(topBar = { TopAppBar(title = { Text("Pocket Ledger") }, actions = { Text("Offline", modifier=Modifier.padding(16.dp), color=MaterialTheme.colorScheme.primary) }) },
-            bottomBar = { NavigationBar { listOf("Overview", "Activity", "Accounts", "Settings").forEach { item -> NavigationBarItem(selected=tab==item,onClick={tab=item},icon={Text(item.first().toString())},label={Text(item)}) } } }) { insets ->
-            Column(Modifier.fillMaxSize().padding(insets).padding(20.dp)) {
-                Text("Good day", style=MaterialTheme.typography.titleMedium)
-                Text("Your finances, at a glance", style=MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.height(20.dp))
-                Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(20.dp)) { Text("TOTAL BALANCE", style=MaterialTheme.typography.labelMedium); Spacer(Modifier.height(8.dp)); Text("₹ 0.00", style=MaterialTheme.typography.headlineLarge); Text("INR · This month", style=MaterialTheme.typography.bodySmall) } }
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                    Card(Modifier.weight(1f)) { Column(Modifier.padding(16.dp)) { Text("Income"); Text("₹ 0.00", style=MaterialTheme.typography.titleLarge) } }
-                    Card(Modifier.weight(1f)) { Column(Modifier.padding(16.dp)) { Text("Expenses"); Text("₹ 0.00", style=MaterialTheme.typography.titleLarge) } }
-                }
-                Spacer(Modifier.height(24.dp)); Text("Recent activity", style=MaterialTheme.typography.titleMedium); Spacer(Modifier.height(8.dp))
-                Text("Transactions saved on this device will appear here.", style=MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.weight(1f))
-                Button(onClick={tab="Activity"},modifier=Modifier.fillMaxWidth()) { Text("＋  Add transaction") }
+    var showAdd by remember { mutableStateOf(false) }
+    var showAccount by remember { mutableStateOf(false) }
+    var showCategory by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<TransactionEntity?>(null) }
+    var confirmRestore by remember { mutableStateOf(false) }
+    val context=LocalContext.current
+    val activity=context as? ComponentActivity
+    val clipboard=androidx.compose.ui.platform.LocalClipboardManager.current
+    var driveAction by remember { mutableStateOf("list") }
+    var driveFileId by remember { mutableStateOf("") }
+    val exportJson=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->if(uri!=null)model.export(uri,"json")}
+    val exportCsv=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")){uri->if(uri!=null)model.export(uri,"csv")}
+    val exportPdf=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")){uri->if(uri!=null)model.export(uri,"pdf")}
+    val importBackup=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)model.restore(uri)}
+    val driveFiles by model.driveFiles.collectAsStateWithLifecycle()
+    val driveConnected by model.driveConnected.collectAsStateWithLifecycle()
+    val apiTokens by model.apiTokens.collectAsStateWithLifecycle()
+    val newApiToken by model.newApiToken.collectAsStateWithLifecycle()
+    fun performDrive(accessToken:String) { when(driveAction) { "upload"->model.driveUpload(accessToken);"restore"->model.driveRestore(accessToken,driveFileId);else->model.driveList(accessToken) } }
+    val driveAuthResult=rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        if(result.resultCode==android.app.Activity.RESULT_OK&&activity!=null) runCatching { Identity.getAuthorizationClient(activity).getAuthorizationResultFromIntent(result.data) }
+            .onSuccess { auth -> auth.accessToken?.let(::performDrive) ?: model.report("Google did not return Drive access. Try again.") }
+            .onFailure { model.report(it.message?:"Google Drive authorization was cancelled") }
+        else model.report("Google Drive authorization was cancelled")
+    }
+    fun authorizeDrive(action:String,fileId:String="") {
+        if(activity==null){model.report("Google Drive is unavailable in this screen");return}
+        driveAction=action;driveFileId=fileId
+        val request=AuthorizationRequest.builder().setRequestedScopes(listOf(Scope("https://www.googleapis.com/auth/drive.appdata"))).build()
+        Identity.getAuthorizationClient(activity).authorize(request).addOnSuccessListener { auth ->
+            if(auth.hasResolution()) auth.pendingIntent?.let { driveAuthResult.launch(IntentSenderRequest.Builder(it.intentSender).build()) }
+            else auth.accessToken?.let(::performDrive) ?: model.report("Google did not return Drive access. Try again.")
+        }.addOnFailureListener { model.report(it.message?:"Could not connect to Google Drive") }
+    }
+    fun disconnectDrive(){
+        if(activity==null){model.driveDisconnected();return}
+        val scope=Scope("https://www.googleapis.com/auth/drive.appdata")
+        Identity.getAuthorizationClient(activity).revokeAccess(RevokeAccessRequest.builder().setScopes(listOf(scope)).build())
+            .addOnSuccessListener{model.driveDisconnected()}.addOnFailureListener{model.report(it.message?:"Could not disconnect Google Drive")}
+    }
+    val data by model.state.collectAsStateWithLifecycle()
+    val message by model.message.collectAsStateWithLifecycle()
+    val signedIn by model.signedIn.collectAsStateWithLifecycle()
+    val connected by model.connected.collectAsStateWithLifecycle()
+    LaunchedEffect(tab,signedIn){if(tab=="Settings"&&signedIn)model.loadApiTokens()}
+    MaterialTheme(colorScheme=lightColorScheme(primary=androidx.compose.ui.graphics.Color(0xFF315C49),secondary=androidx.compose.ui.graphics.Color(0xFFB57847),surface=androidx.compose.ui.graphics.Color(0xFFFEFDFC),background=androidx.compose.ui.graphics.Color(0xFFF6F5F1))) {
+        Scaffold(containerColor=MaterialTheme.colorScheme.background,
+            topBar={ TopAppBar(title={Column { Text("Pocket Ledger",fontWeight=FontWeight.SemiBold);Text(if(signedIn)"Synced account" else "Private · saved on this device",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant) }},actions={Text(if(connected)"● Online" else "● Offline",modifier=Modifier.padding(horizontal=18.dp),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)}) },
+            bottomBar={ NavigationBar { listOf("Overview","Activity","Reports","Accounts","Settings").forEach { item->NavigationBarItem(selected=tab==item,onClick={tab=item},icon={Text(item.first().toString())},label={Text(item)}) } } },
+            floatingActionButton={ if(tab=="Overview"||tab=="Activity") FloatingActionButton(onClick={showAdd=true}) { Text("＋",style=MaterialTheme.typography.headlineSmall) } }) { pad ->
+            when(tab) {
+                "Overview" -> Overview(data.transactions,data.incomeMinor,data.expenseMinor,data.categories,Modifier.fillMaxSize().padding(pad).padding(horizontal=20.dp)){tab="Activity"}
+                "Activity" -> Activity(data.transactions,data.categories,data.accounts,Modifier.fillMaxSize().padding(pad).padding(horizontal=20.dp),onDelete=model::delete,onEdit={editing=it},onResolve=model::resolveConflict)
+                "Reports" -> Reports(data.transactions,data.categories,data.accounts,Modifier.fillMaxSize().padding(pad).padding(horizontal=20.dp))
+                "Accounts" -> Accounts(data.transactions,data.accounts,Modifier.fillMaxSize().padding(pad).padding(horizontal=20.dp),onAdd={showAccount=true},onArchive=model::archiveAccount)
+                else -> Settings(signedIn,connected,message,data.categories,driveFiles,driveConnected,apiTokens,Modifier.fillMaxSize().padding(pad).padding(horizontal=20.dp),{e,p,r->model.signIn(e,p,r)},model::sync,model::clearMessage,{enabled,hours->model.scheduledBackup(enabled,hours)},{exportJson.launch("pocket-ledger-backup.json")},{exportCsv.launch("transactions.csv")},{exportPdf.launch("transactions.pdf")},{confirmRestore=true},{showCategory=true},model::archiveCategory,{authorizeDrive("list")},{authorizeDrive("upload")},{authorizeDrive("restore",it)},model::createApiToken,model::revokeApiToken,::disconnectDrive,model::requestPasswordReset,model::changePassword,model::deleteAccount)
             }
+        }
+        if(showAdd||editing!=null) AddTransactionDialog(editing,data.categories,data.accounts,onDismiss={showAdd=false;editing=null},onSave={id,kind,amount,notes,account,category,destination,occurredAt->model.save(id,kind,amount,notes,account,category,destination,occurredAt);showAdd=false;editing=null})
+        if(showAccount)AccountDialog(onDismiss={showAccount=false},onSave={name,kind,currency,balance->model.addAccount(name,kind,currency,balance);showAccount=false})
+        if(showCategory)CategoryDialog(onDismiss={showCategory=false},onSave={name,kind->model.addCategory(name,kind);showCategory=false})
+        newApiToken?.let { raw -> AlertDialog(onDismissRequest=model::clearNewApiToken,title={Text("Copy your API token")},text={Column{Text("This value is shown once. Store it somewhere private.");Spacer(Modifier.height(8.dp));androidx.compose.foundation.text.selection.SelectionContainer{Text(raw,style=MaterialTheme.typography.bodySmall)}}},confirmButton={TextButton(onClick={clipboard.setText(androidx.compose.ui.text.AnnotatedString(raw));model.clearNewApiToken()}){Text("Copy and close")}},dismissButton={TextButton(onClick=model::clearNewApiToken){Text("Close")}}) }
+        if(confirmRestore)AlertDialog(onDismissRequest={confirmRestore=false},title={Text("Restore a backup?")},text={Text("The backup will be validated and merged into the records on this device. Existing records will not be removed.")},confirmButton={TextButton(onClick={confirmRestore=false;importBackup.launch(arrayOf("application/json","application/octet-stream","text/json"))}){Text("Choose backup")}},dismissButton={TextButton(onClick={confirmRestore=false}){Text("Cancel")}})
+    }
+}
+
+@Composable private fun Overview(items:List<TransactionEntity>,income:Long,expense:Long,categories:List<com.example.expensetracker.data.CategoryEntity>,modifier:Modifier=Modifier,onSeeAll:()->Unit) {
+    Column(modifier.verticalScroll(rememberScrollState())) {
+        Spacer(Modifier.height(18.dp));Text("Your money, made clear.",style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.onSurfaceVariant);Spacer(Modifier.height(14.dp))
+        Card(shape=RoundedCornerShape(22.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primary),modifier=Modifier.fillMaxWidth()) { Column(Modifier.padding(22.dp)) { Text("TOTAL SAVINGS · ALL TIME",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onPrimary.copy(alpha=.8f));Spacer(Modifier.height(10.dp));Text(money(income-expense),style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Medium,color=MaterialTheme.colorScheme.onPrimary);Text("Calculated from this device's records",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onPrimary.copy(alpha=.8f)) } }
+        Spacer(Modifier.height(12.dp));Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) { Metric("Income",income,Modifier.weight(1f));Metric("Expenses",expense,Modifier.weight(1f)) }
+        Spacer(Modifier.height(22.dp));Text("Monthly trend",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold);Spacer(Modifier.height(8.dp));MonthlyTrend(items)
+        val spends=items.filter{it.kind=="expense"&&it.currency=="INR"}.groupBy{it.categoryId}.mapValues{entry->entry.value.sumOf{it.amountMinor}}.toList().sortedByDescending{it.second}.take(4)
+        if(spends.isNotEmpty()){Spacer(Modifier.height(20.dp));Text("Top expense categories",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold);spends.forEach{(categoryId,value)->val label=categories.firstOrNull{it.id==categoryId}?.name?:"Uncategorized";Row(Modifier.fillMaxWidth().padding(top=8.dp),horizontalArrangement=Arrangement.SpaceBetween){Text(label,style=MaterialTheme.typography.bodySmall);Text(money(value),style=MaterialTheme.typography.bodySmall)};LinearProgressIndicator(progress={ (value.toFloat()/spends.first().second.coerceAtLeast(1)).coerceIn(0f,1f) },modifier=Modifier.fillMaxWidth().padding(top=4.dp))}}
+        Spacer(Modifier.height(25.dp));Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text("Recent activity",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold);TextButton(onClick=onSeeAll){Text("See all")}}
+        if(items.isEmpty()) EmptyState("Nothing recorded yet","Add an income or expense to get started.") else items.take(5).forEach { TransactionRow(it) }
+        Spacer(Modifier.height(80.dp))
+    }
+}
+@Composable private fun Metric(label:String,minor:Long,modifier:Modifier=Modifier){Card(modifier,shape=RoundedCornerShape(16.dp)){Column(Modifier.padding(16.dp)){Text(label,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant);Spacer(Modifier.height(6.dp));Text(money(minor),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)}}}
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun Reports(items:List<TransactionEntity>,categories:List<com.example.expensetracker.data.CategoryEntity>,accounts:List<com.example.expensetracker.data.AccountEntity>,modifier:Modifier=Modifier){
+    var period by remember{mutableStateOf("month")};var currency by remember{mutableStateOf("INR")};var startDate by remember{mutableLongStateOf(0L)};var endDate by remember{mutableLongStateOf(0L)};var pickStart by remember{mutableStateOf(false)};var pickEnd by remember{mutableStateOf(false)}
+    val today=java.time.LocalDate.now();val from=when(period){"week"->today.minusDays(6);"month"->today.withDayOfMonth(1);"year"->today.withMonth(4).withDayOfMonth(1).let{if(today.monthValue<4)it.minusYears(1)else it};"custom"->if(startDate>0)java.time.LocalDate.ofEpochDay(startDate/86_400_000L) else today.withDayOfMonth(1);else->today.withDayOfMonth(1)}
+    val through=if(period=="custom"&&endDate>0)java.time.LocalDate.ofEpochDay(endDate/86_400_000L) else today
+    val begin=from.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();val finish=through.plusDays(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+    val currencies=(accounts.map{it.currency}+items.map{it.currency}).distinct().sorted();val selectedCurrency=if(currency in currencies)currency else currencies.firstOrNull()?:"INR"
+    val visible=items.filter{!it.deleted&&it.currency==selectedCurrency&&it.occurredAt>=begin&&it.occurredAt<finish};val income=visible.filter{it.kind=="income"}.sumOf{it.amountMinor};val expenses=visible.filter{it.kind=="expense"}.sumOf{it.amountMinor};val groups=visible.filter{it.kind=="expense"}.groupBy{it.categoryId}.mapValues{(_,rows)->rows.sumOf{it.amountMinor}}.toList().sortedByDescending{it.second}
+    Column(modifier.verticalScroll(rememberScrollState())){Spacer(Modifier.height(18.dp));Text("Reports",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.SemiBold);Text("Calculated from records saved on this device",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant);Spacer(Modifier.height(14.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("week" to "7 days","month" to "This month","year" to "Financial year","custom" to "Custom").forEach{(key,label)->FilterChip(selected=period==key,onClick={period=key},label={Text(label)})}}
+        if(period=="custom"){Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedButton(onClick={pickStart=true},modifier=Modifier.weight(1f)){Text(if(startDate==0L)"Start date" else java.time.LocalDate.ofEpochDay(startDate/86_400_000L).toString())};OutlinedButton(onClick={pickEnd=true},modifier=Modifier.weight(1f)){Text(if(endDate==0L)"End date" else java.time.LocalDate.ofEpochDay(endDate/86_400_000L).toString())}}}
+        if(currencies.size>1){Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){currencies.forEach{code->FilterChip(selected=selectedCurrency==code,onClick={currency=code},label={Text(code)})}}}
+        Text("${from} to ${through}",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant);Spacer(Modifier.height(10.dp));Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Metric("Income",income,Modifier.weight(1f));Metric("Expenses",expenses,Modifier.weight(1f))};Spacer(Modifier.height(10.dp));Metric("Net savings",income-expenses,Modifier.fillMaxWidth());Spacer(Modifier.height(20.dp));Text("Expenses by category",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold);Spacer(Modifier.height(8.dp));if(groups.isEmpty())EmptyState("No expenses in this period","Try a wider date range or another currency.")else groups.forEach{(id,total)->Row(Modifier.fillMaxWidth().padding(vertical=7.dp),horizontalArrangement=Arrangement.SpaceBetween){Text(categories.firstOrNull{it.id==id}?.name?:"Uncategorized");Text(money(total,selectedCurrency),fontWeight=FontWeight.Medium)}};Spacer(Modifier.height(14.dp));Text("Monthly trend",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold);MonthlyTrend(items.filter{it.currency==selectedCurrency});Spacer(Modifier.height(80.dp))
+    }
+    if(pickStart)DatePickerDialog(onDismissRequest={pickStart=false},confirmButton={TextButton(onClick={pickStart=false}){Text("Set date")}},dismissButton={TextButton(onClick={pickStart=false}){Text("Cancel")}}){val state=rememberDatePickerState(initialSelectedDateMillis=if(startDate>0)startDate else begin);DatePicker(state=state);LaunchedEffect(state.selectedDateMillis){if(state.selectedDateMillis!=null)startDate=state.selectedDateMillis!!}}
+    if(pickEnd)DatePickerDialog(onDismissRequest={pickEnd=false},confirmButton={TextButton(onClick={pickEnd=false}){Text("Done")}},dismissButton={TextButton(onClick={pickEnd=false}){Text("Cancel")}}){val state=rememberDatePickerState(initialSelectedDateMillis=if(endDate>0)endDate else finish);DatePicker(state=state);LaunchedEffect(state.selectedDateMillis){if(state.selectedDateMillis!=null)endDate=state.selectedDateMillis!!}}
+}
+@Composable private fun Activity(items:List<TransactionEntity>,categories:List<com.example.expensetracker.data.CategoryEntity>,accounts:List<com.example.expensetracker.data.AccountEntity>,modifier:Modifier=Modifier,onDelete:(String)->Unit,onEdit:(TransactionEntity)->Unit,onResolve:(String,Boolean)->Unit){
+    var query by remember{mutableStateOf("")};var filter by remember{mutableStateOf("all")}
+    val shown=items.filter{(query.isBlank()||it.notes.contains(query,true)||it.kind.contains(query,true))&&(filter=="all"||it.kind==filter)}
+    Column(modifier){
+        Spacer(Modifier.height(18.dp));Text("Activity",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.SemiBold)
+        Text("Search and edit records while offline.",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(10.dp));OutlinedTextField(query,{query=it},label={Text("Search notes or type")},singleLine=true,modifier=Modifier.fillMaxWidth())
+        Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){listOf("all","income","expense","transfer").forEach{kind->FilterChip(selected=filter==kind,onClick={filter=kind},label={Text(kind.replaceFirstChar{it.uppercase()})})}}
+        if(shown.isEmpty())EmptyState(if(items.isEmpty())"No transactions" else "No matching records",if(items.isEmpty())"Use the + button to add your first record." else "Try a different search or filter.")
+        else LazyColumn(verticalArrangement=Arrangement.spacedBy(6.dp)){
+            items(shown,key={it.id}){item->Column {
+                Row(verticalAlignment=Alignment.CenterVertically){TransactionRow(item,Modifier.weight(1f));Column {TextButton(onClick={onEdit(item)}){Text("Edit")};TextButton(onClick={onDelete(item.id)}){Text("Delete")}}}
+                if(item.syncState=="conflict")Row(horizontalArrangement=Arrangement.spacedBy(4.dp),verticalAlignment=Alignment.CenterVertically){Text("Sync conflict",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.error);TextButton(onClick={onResolve(item.id,true)}){Text("Keep mine")};TextButton(onClick={onResolve(item.id,false)}){Text("Use server")}}
+            }}
         }
     }
 }
+@Composable private fun Accounts(items:List<TransactionEntity>,accounts:List<com.example.expensetracker.data.AccountEntity>,modifier:Modifier=Modifier,onAdd:()->Unit,onArchive:(String)->Unit){Column(modifier.verticalScroll(rememberScrollState())){Spacer(Modifier.height(18.dp));Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text("Accounts",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.SemiBold);TextButton(onClick=onAdd){Text("＋ Add")}};Text("Balances are calculated from this device's saved activity.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant);Spacer(Modifier.height(14.dp));if(accounts.isEmpty())EmptyState("No accounts","Add a cash or bank account to get started.") else accounts.forEach { account ->
+    val balance=items.filter{it.accountId==account.id||it.toAccountId==account.id}.fold(account.openingBalanceMinor){total,t->total+when{t.kind=="transfer"&&t.toAccountId==account.id->t.amountMinor;t.kind=="transfer"&&t.accountId==account.id->-t.amountMinor;t.kind=="income"&&t.accountId==account.id->t.amountMinor;t.kind=="expense"&&t.accountId==account.id->-t.amountMinor;else->0L}}
+    Card(shape=RoundedCornerShape(16.dp),modifier=Modifier.fillMaxWidth().padding(bottom=10.dp)){Row(Modifier.padding(18.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(account.name,fontWeight=FontWeight.SemiBold);Text("${account.kind.replace('_',' ')} · ${account.currency}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant);Spacer(Modifier.height(5.dp));Text(money(balance,account.currency),style=MaterialTheme.typography.titleLarge)};TextButton(onClick={onArchive(account.id)}){Text("Archive")}}}
+};Spacer(Modifier.height(70.dp))}}
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun Settings(signedIn:Boolean,connected:Boolean,message:String,categories:List<com.example.expensetracker.data.CategoryEntity>,driveFiles:List<com.example.expensetracker.data.DriveBackupFile>,driveConnected:Boolean,apiTokens:List<com.example.expensetracker.data.ApiTokenDto>,modifier:Modifier=Modifier,onSignIn:(String,String,Boolean)->Unit,onSync:()->Unit,onClear:()->Unit,onSchedule:(Boolean,Int)->Unit,onJson:()->Unit,onCsv:()->Unit,onPdf:()->Unit,onRestore:()->Unit,onAddCategory:()->Unit,onArchiveCategory:(String)->Unit,onDriveConnect:()->Unit,onDriveUpload:()->Unit,onDriveRestore:(String)->Unit,onCreateToken:(String,Boolean)->Unit,onRevokeToken:(String)->Unit,onDriveDisconnect:()->Unit,onPasswordReset:(String)->Unit,onPasswordChange:(String,String)->Unit,onDeleteAccount:(String)->Unit){
+    val context=LocalContext.current
+    var email by remember{mutableStateOf("")};var password by remember{mutableStateOf("")};var register by remember{mutableStateOf(false)};var currentPassword by remember{mutableStateOf("")};var newPassword by remember{mutableStateOf("")};var showDeleteAccount by remember{mutableStateOf(false)};var deletePassword by remember{mutableStateOf("")}
+    var scheduled by remember{mutableStateOf(context.getSharedPreferences("backup_history",0).getBoolean("scheduled",false))};var periodHours by remember{mutableIntStateOf(context.getSharedPreferences("backup_history",0).getInt("period_hours",24))};var periodMenu by remember{mutableStateOf(false)}
+    Column(modifier.verticalScroll(rememberScrollState())) {
+        Spacer(Modifier.height(18.dp));Text("Settings",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.SemiBold);Spacer(Modifier.height(16.dp))
+        if(signedIn){Text("Your account is connected.",style=MaterialTheme.typography.bodyLarge);Text(if(connected)"Internet connection available" else "Offline · changes remain on this device",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant);Spacer(Modifier.height(8.dp));Button(onClick=onSync,modifier=Modifier.fillMaxWidth()){Text("Sync now")};Spacer(Modifier.height(8.dp));Text("Change password",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold);OutlinedTextField(currentPassword,{currentPassword=it},label={Text("Current password")},singleLine=true,visualTransformation=PasswordVisualTransformation());OutlinedTextField(newPassword,{newPassword=it},label={Text("New password (10+ characters)")},singleLine=true,visualTransformation=PasswordVisualTransformation());OutlinedButton(onClick={onPasswordChange(currentPassword,newPassword);currentPassword="";newPassword=""},enabled=currentPassword.isNotBlank()&&newPassword.length>=10,modifier=Modifier.fillMaxWidth()){Text("Update password")};Spacer(Modifier.height(14.dp));Text("Delete account",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold);Text("Permanently removes your online account and this app's local records and scheduled backups.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant);TextButton(onClick={showDeleteAccount=true}){Text("Delete my account",color=MaterialTheme.colorScheme.error)}}
+        else {Text("Connect an account to sync across devices. You can use the tracker offline without signing in.",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant);Spacer(Modifier.height(16.dp));OutlinedTextField(email,{email=it},label={Text("Email")},singleLine=true,modifier=Modifier.fillMaxWidth());Spacer(Modifier.height(8.dp));OutlinedTextField(password,{password=it},label={Text("Password")},singleLine=true,modifier=Modifier.fillMaxWidth(),visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password));Row(verticalAlignment=Alignment.CenterVertically){Checkbox(register,{register=it});Text("Create a new account")};Button(onClick={onSignIn(email,password,register)},enabled=email.contains("@")&&password.length>=10,modifier=Modifier.fillMaxWidth()){Text(if(register)"Create account" else "Sign in")};TextButton(onClick={onPasswordReset(email)},enabled=email.contains("@")){Text("Forgot password? Send a reset link")}}
+        Spacer(Modifier.height(24.dp));Text("Backup & export",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold);Text("Backups include records stored on this device.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant);Spacer(Modifier.height(8.dp));Button(onClick=onJson,modifier=Modifier.fillMaxWidth()){Text("Save full JSON backup")};Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedButton(onClick=onCsv,modifier=Modifier.weight(1f)){Text("Export CSV")};OutlinedButton(onClick=onPdf,modifier=Modifier.weight(1f)){Text("Export PDF")}};OutlinedButton(onClick=onRestore,modifier=Modifier.fillMaxWidth()){Text("Restore from backup")};Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween,modifier=Modifier.fillMaxWidth()){Column(Modifier.weight(1f)){Text("Automatic local backup",fontWeight=FontWeight.Medium);Text("Keeps up to 10 local copies on this device",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)};Switch(checked=scheduled,onCheckedChange={scheduled=it;onSchedule(it,periodHours)})};Row(verticalAlignment=Alignment.CenterVertically){Text("Repeat",Modifier.padding(end=8.dp));ExposedDropdownMenuBox(expanded=periodMenu,onExpandedChange={periodMenu=it}){val label=when(periodHours){6->"Every 6 hours";12->"Every 12 hours";24->"Every day";168->"Every week";else->"Every 4 weeks"};OutlinedTextField(label,{},readOnly=true,modifier=Modifier.menuAnchor().weight(1f));ExposedDropdownMenu(expanded=periodMenu,onDismissRequest={periodMenu=false}){listOf(6,12,24,168,672).forEach{hours->DropdownMenuItem(text={Text(when(hours){6->"Every 6 hours";12->"Every 12 hours";24->"Every day";168->"Every week";else->"Every 4 weeks"})},onClick={periodHours=hours;periodMenu=false;onSchedule(scheduled,hours)})}}}};val lastBackupAt=context.getSharedPreferences("backup_history",0).getLong("last_at",0L);if(lastBackupAt>0)Text("Last local backup · ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(lastBackupAt))} · ${context.getSharedPreferences("backup_history",0).getString("last_status","unknown")}",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(20.dp));Text("Google Drive backup",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold);Text(if(driveConnected)"Connected to your Google account · app-private Drive folder" else "Connect to save and restore backups in your private app folder",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant);Spacer(Modifier.height(6.dp));OutlinedButton(onClick=onDriveConnect,modifier=Modifier.fillMaxWidth()){Text(if(driveConnected)"Refresh Drive backup list" else "Connect Google Drive")};if(driveConnected){Button(onClick=onDriveUpload,modifier=Modifier.fillMaxWidth()){Text("Back up to Google Drive")};OutlinedButton(onClick=onDriveDisconnect,modifier=Modifier.fillMaxWidth()){Text("Disconnect Google Drive")};driveFiles.forEach{file->Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(file.name,style=MaterialTheme.typography.bodyMedium);file.modifiedTime?.let{Text(it,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}};TextButton(onClick={onDriveRestore(file.id)}){Text("Restore")}}}}
+        if(signedIn){Spacer(Modifier.height(20.dp));var tokenName by remember{mutableStateOf("")};var tokenWrite by remember{mutableStateOf(false)};Text("Personal API tokens",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold);Text("The secret is displayed only once when created.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant);OutlinedTextField(tokenName,{tokenName=it},label={Text("Token name")},singleLine=true,modifier=Modifier.fillMaxWidth());Row(verticalAlignment=Alignment.CenterVertically){Checkbox(tokenWrite,{tokenWrite=it});Text("Allow writes",style=MaterialTheme.typography.bodyMedium)};Button(onClick={onCreateToken(tokenName,tokenWrite);tokenName=""},enabled=tokenName.isNotBlank(),modifier=Modifier.fillMaxWidth()){Text("Create API token")};apiTokens.filter{!it.revoked}.forEach{token->Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(token.name,fontWeight=FontWeight.Medium);Text("${token.scopes} · last used ${token.lastUsedAt?:"never"}",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)};TextButton(onClick={onRevokeToken(token.id)}){Text("Revoke")}}}}
+        if(message.isNotBlank()){Spacer(Modifier.height(12.dp));Text(message,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.primary);LaunchedEffect(message){kotlinx.coroutines.delay(5000);onClear()}}
+        Spacer(Modifier.height(24.dp));Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text("Categories",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold);TextButton(onClick=onAddCategory){Text("＋ Add")}};categories.forEach { cat->Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(cat.name,Modifier.weight(1f));Text(cat.kind,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant);TextButton(onClick={onArchiveCategory(cat.id)}){Text("Archive")}}};Spacer(Modifier.height(24.dp));Text("Currency · INR",fontWeight=FontWeight.Medium);Text("Financial year · April to March",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant);Text("Theme · System",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant);Spacer(Modifier.height(80.dp))
+    }
+    if(showDeleteAccount) AlertDialog(onDismissRequest={showDeleteAccount=false;deletePassword=""},title={Text("Delete your account permanently?")},text={Column{Text("This deletes your synced account and all local records and scheduled backups in this app. Export a backup first if you want to keep a copy.");Spacer(Modifier.height(10.dp));OutlinedTextField(deletePassword,{deletePassword=it},label={Text("Confirm with your password")},singleLine=true,visualTransformation=PasswordVisualTransformation())}},confirmButton={TextButton(enabled=deletePassword.isNotBlank(),onClick={onDeleteAccount(deletePassword);showDeleteAccount=false;deletePassword=""}){Text("Delete permanently",color=MaterialTheme.colorScheme.error)}},dismissButton={TextButton(onClick={showDeleteAccount=false;deletePassword=""}){Text("Cancel")}})
+}
+@Composable private fun TransactionRow(item:TransactionEntity,modifier:Modifier=Modifier){val positive=item.kind=="income";Surface(modifier.fillMaxWidth(),color=MaterialTheme.colorScheme.surface,shape=RoundedCornerShape(14.dp)){Row(Modifier.padding(horizontal=14.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically){Surface(shape=RoundedCornerShape(12.dp),color=if(positive)MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer){Text(if(positive)"＋" else if(item.kind=="transfer")"↔" else "−",Modifier.padding(horizontal=13.dp,vertical=9.dp),color=if(positive)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary)};Column(Modifier.weight(1f).padding(start=12.dp)){Text(item.notes.ifBlank{item.kind.replaceFirstChar{it.uppercase()}},fontWeight=FontWeight.Medium);Text(java.text.DateFormat.getDateInstance().format(java.util.Date(item.occurredAt)),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)};Text((if(positive)"+" else if(item.kind=="transfer")"" else "−")+money(item.amountMinor,item.currency),fontWeight=FontWeight.SemiBold,color=if(positive)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)}}}
+@Composable private fun EmptyState(title:String,subtitle:String){Column(Modifier.fillMaxWidth().padding(vertical=30.dp),horizontalAlignment=Alignment.CenterHorizontally){Text(title,style=MaterialTheme.typography.titleMedium);Spacer(Modifier.height(5.dp));Text(subtitle,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}}
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun AddTransactionDialog(initial:TransactionEntity?,categories:List<com.example.expensetracker.data.CategoryEntity>,accounts:List<com.example.expensetracker.data.AccountEntity>,onDismiss:()->Unit,onSave:(String?,String,String,String,String?,String?,String?,Long)->Unit){
+    var kind by remember(initial?.id){mutableStateOf(initial?.kind?:"expense")}
+    var amount by remember(initial?.id){mutableStateOf(initial?.amountMinor?.let{BigDecimal.valueOf(it,2).toPlainString()}?:"")}
+    var note by remember(initial?.id){mutableStateOf(initial?.notes?:"")}
+    var accountId by remember(initial?.id){mutableStateOf(initial?.accountId?:accounts.firstOrNull()?.id)}
+    var categoryId by remember(initial?.id){mutableStateOf(initial?.categoryId?:categories.firstOrNull{it.kind==kind}?.id)}
+    var destinationId by remember(initial?.id){mutableStateOf(initial?.toAccountId?:accounts.firstOrNull{it.id!=accountId}?.id)}
+    var occurredAt by remember(initial?.id){mutableLongStateOf(initial?.occurredAt?:System.currentTimeMillis())}
+    var showDatePicker by remember{mutableStateOf(false)}
+    val datePickerState=rememberDatePickerState(initialSelectedDateMillis=occurredAt)
+    var accountMenu by remember{mutableStateOf(false)};var destinationMenu by remember{mutableStateOf(false)};var categoryMenu by remember{mutableStateOf(false)}
+    AlertDialog(onDismissRequest=onDismiss,title={Text(if(initial==null)"New transaction" else "Edit transaction")},text={Column {
+        Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){listOf("expense","income","transfer").forEach{choice->FilterChip(selected=kind==choice,onClick={kind=choice;if(choice!="transfer")categoryId=categories.firstOrNull{it.kind==choice}?.id},label={Text(choice.replaceFirstChar{it.uppercase()})})}}
+        Spacer(Modifier.height(10.dp));ExposedDropdownMenuBox(expanded=accountMenu,onExpandedChange={accountMenu=it}){OutlinedTextField(accounts.firstOrNull{it.id==accountId}?.name?:"Choose account",{},readOnly=true,label={Text(if(kind=="transfer")"From account" else "Account")},modifier=Modifier.menuAnchor().fillMaxWidth());ExposedDropdownMenu(expanded=accountMenu,onDismissRequest={accountMenu=false}){accounts.forEach{a->DropdownMenuItem(text={Text(a.name)},onClick={accountId=a.id;destinationId=accounts.firstOrNull{it.id!=a.id}?.id;accountMenu=false})}}}
+        if(kind=="transfer"){Spacer(Modifier.height(8.dp));ExposedDropdownMenuBox(expanded=destinationMenu,onExpandedChange={destinationMenu=it}){OutlinedTextField(accounts.firstOrNull{it.id==destinationId}?.name?:"Choose destination",{},readOnly=true,label={Text("To account")},modifier=Modifier.menuAnchor().fillMaxWidth());ExposedDropdownMenu(expanded=destinationMenu,onDismissRequest={destinationMenu=false}){accounts.filter{it.id!=accountId}.forEach{a->DropdownMenuItem(text={Text(a.name)},onClick={destinationId=a.id;destinationMenu=false})}}}}
+        if(kind!="transfer"){Spacer(Modifier.height(8.dp));val options=categories.filter{it.kind==kind};ExposedDropdownMenuBox(expanded=categoryMenu,onExpandedChange={categoryMenu=it}){OutlinedTextField(options.firstOrNull{it.id==categoryId}?.name?:"Choose category",{},readOnly=true,label={Text("Category")},modifier=Modifier.menuAnchor().fillMaxWidth());ExposedDropdownMenu(expanded=categoryMenu,onDismissRequest={categoryMenu=false}){options.forEach{c->DropdownMenuItem(text={Text(c.name)},onClick={categoryId=c.id;categoryMenu=false})}}}}
+        Spacer(Modifier.height(8.dp));OutlinedTextField(amount,{amount=it},label={Text("Amount (${accounts.firstOrNull{it.id==accountId}?.currency?:"INR"})")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal));TextButton(onClick={showDatePicker=true}){Text("Date · ${java.text.DateFormat.getDateInstance().format(java.util.Date(occurredAt))}")};Spacer(Modifier.height(8.dp));OutlinedTextField(note,{note=it},label={Text("Note (optional)")},singleLine=true)
+    }},confirmButton={TextButton(enabled=accounts.isNotEmpty()&&(kind!="transfer"||destinationId!=null),onClick={onSave(initial?.id,kind,amount,note,accountId,categoryId,destinationId,occurredAt)}){Text(if(initial==null)"Save offline" else "Save changes")}},dismissButton={TextButton(onClick=onDismiss){Text("Cancel")}})
+    if(showDatePicker)DatePickerDialog(onDismissRequest={showDatePicker=false},confirmButton={TextButton(onClick={datePickerState.selectedDateMillis?.let{occurredAt=it};showDatePicker=false}){Text("Done")}},dismissButton={TextButton(onClick={showDatePicker=false}){Text("Cancel")}}){DatePicker(state=datePickerState)}
+}
+@Composable private fun MonthlyTrend(items:List<TransactionEntity>){
+    val months=(5 downTo 0).map{java.time.YearMonth.now().minusMonths(it.toLong())}
+    val values=months.map{month->val monthItems=items.filter{it.currency=="INR"&&java.time.Instant.ofEpochMilli(it.occurredAt).atZone(java.time.ZoneId.systemDefault()).let{z->java.time.YearMonth.from(z)==month}};monthItems.filter{it.kind=="income"}.sumOf{it.amountMinor} to monthItems.filter{it.kind=="expense"}.sumOf{it.amountMinor}}
+    val maxValue=values.maxOfOrNull{maxOf(it.first,it.second)}?.coerceAtLeast(1)?:1
+    Card(shape=RoundedCornerShape(16.dp),modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp)){Row(horizontalArrangement=Arrangement.spacedBy(14.dp)){Row(verticalAlignment=Alignment.CenterVertically){Surface(Modifier.size(9.dp),shape=RoundedCornerShape(5.dp),color=MaterialTheme.colorScheme.primary){};Text(" Income",style=MaterialTheme.typography.labelSmall)};Row(verticalAlignment=Alignment.CenterVertically){Surface(Modifier.size(9.dp),shape=RoundedCornerShape(5.dp),color=MaterialTheme.colorScheme.secondary){};Text(" Expenses",style=MaterialTheme.typography.labelSmall)}};Canvas(Modifier.fillMaxWidth().height(105.dp).padding(top=8.dp)){val group= size.width/months.size;val bar=group*.22f;values.forEachIndexed{index,pair->val x=index*group+group*.25f;val h1=size.height*pair.first.toFloat()/maxValue;val h2=size.height*pair.second.toFloat()/maxValue;drawRect(Color(0xFF315C49),Offset(x,size.height-h1),Size(bar,h1));drawRect(Color(0xFFB57847),Offset(x+bar+5,size.height-h2),Size(bar,h2))}};Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){months.forEach{Text(it.month.name.take(3).lowercase().replaceFirstChar{c->c.uppercase()},style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}}}}
+}
+@Composable private fun AccountDialog(onDismiss:()->Unit,onSave:(String,String,String,String)->Unit){var name by remember{mutableStateOf("")};var kind by remember{mutableStateOf("cash")};var currency by remember{mutableStateOf("INR")};var opening by remember{mutableStateOf("0.00")};AlertDialog(onDismissRequest=onDismiss,title={Text("Add account")},text={Column {OutlinedTextField(name,{name=it},label={Text("Account name")},singleLine=true);Spacer(Modifier.height(8.dp));Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){listOf("cash","bank","upi","credit_card","custom").forEach{FilterChip(selected=kind==it,onClick={kind=it},label={Text(it.replace('_',' '))})}};OutlinedTextField(currency,{currency=it.uppercase().take(3)},label={Text("Currency code")},singleLine=true);OutlinedTextField(opening,{opening=it},label={Text("Opening balance")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))}},confirmButton={TextButton(enabled=name.isNotBlank()&&currency.length==3,onClick={onSave(name,kind,currency,opening)}){Text("Save offline")}},dismissButton={TextButton(onClick=onDismiss){Text("Cancel")}})}
+@Composable private fun CategoryDialog(onDismiss:()->Unit,onSave:(String,String)->Unit){var name by remember{mutableStateOf("")};var kind by remember{mutableStateOf("expense")};AlertDialog(onDismissRequest=onDismiss,title={Text("Add category")},text={Column {Row {FilterChip(selected=kind=="expense",onClick={kind="expense"},label={Text("Expense")});Spacer(Modifier.width(8.dp));FilterChip(selected=kind=="income",onClick={kind="income"},label={Text("Income")})};OutlinedTextField(name,{name=it},label={Text("Category name")},singleLine=true)}},confirmButton={TextButton(enabled=name.isNotBlank(),onClick={onSave(name,kind)}){Text("Save offline")}},dismissButton={TextButton(onClick=onDismiss){Text("Cancel")}})}
+
+private fun money(minor:Long,currencyCode:String="INR"):String=runCatching{NumberFormat.getCurrencyInstance(Locale("en","IN")).apply{currency=java.util.Currency.getInstance(currencyCode)}.format(BigDecimal.valueOf(minor,2))}.getOrElse{ "$currencyCode ${BigDecimal.valueOf(minor,2)}" }

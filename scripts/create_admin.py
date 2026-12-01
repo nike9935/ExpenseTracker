@@ -8,8 +8,8 @@ if not email or not password or len(password)<16:
 with SessionLocal() as db:
     user=db.query(User).filter_by(email=email.lower()).one_or_none()
     if user:
-        user.is_admin=True; user.active=True; user.password=password_hash.hash(password)
+        user.is_admin=True; user.active=True; user.role="super_admin"; user.password=password_hash.hash(password)
     else:
-        db.add(User(email=email.lower(),password=password_hash.hash(password),is_admin=True))
+        db.add(User(email=email.lower(),password=password_hash.hash(password),is_admin=True,role="super_admin"))
     db.commit()
 print('Administrator account provisioned:',email)

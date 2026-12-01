@@ -9,5 +9,9 @@ node_modules/
 dist/
 build/
 .gradle/
+.kotlin/
+.idea/
 local.properties
 *.apk
+*.jks
+*.keystore

@@ -1,14 +1,17 @@
-# Implementation plan
+# Implementation checklist
 
-- [x] Inspect workspace and available tools.
-- [x] Initialize Git, monorepo directories, ignore rules, and environment template.
-- [x] Implement backend foundation: auth, ownership-checked transaction CRUD, categories, accounts, decimal summary, audited admin financial access.
-- [x] Add initial backend tests and Next.js admin sign-in/user financial-history UI.
-- [x] Add Android Compose/Gradle scaffold.
-- [ ] Complete backend account/category CRUD, transfers, advanced filters/reports, password management/reset, refresh/logout lifecycle, role permissions, API tokens, and Alembic migrations.
-- [ ] Implement Android Room entities/DAOs, auth, data layer, transaction UX, settings, and secure credentials.
-- [ ] Implement durable offline queue, sync, conflict resolution, connectivity state, and WorkManager scheduling.
-- [ ] Implement CSV/PDF/JSON export, validated restore, scheduled local/cloud backups, Drive OAuth.
-- [ ] Complete responsive admin metrics/user actions/reporting/audit UX and permissions.
-- [ ] Add targeted backend, Android, and admin coverage; harden rate limits and production configuration.
-- [ ] Build API, admin, Android APK; record artifacts and environment limitations.
+- [x] Inspect workspace and set up required Python, Node/npm, JDK, Android SDK, and Gradle wrapper.
+- [x] Initialize monorepo/Git hygiene and document environment configuration.
+- [x] Build FastAPI authentication, password recovery, account deletion, owner-isolated CRUD, accounts/categories, Decimal reports, exports, restore, sync, API tokens, and admin roles/audit.
+- [x] Add Alembic revisions and Docker Compose PostgreSQL service.
+- [x] Build Android Compose/Room transaction (including chosen date), account, category, dashboard, search, offline queue, WorkManager sync, conflict UI, local export/restore, scheduled backup intervals, API-token controls, and Google Drive app-folder actions.
+- [x] Build responsive Next.js admin console for sign-in, currency-separated metrics, user search/status/role, financial history, and audit log.
+- [x] Add targeted backend and Room unit coverage; build admin web and Android variants.
+- [x] Build all Android variants, run Room unit tests, install and launch debug APK on API 37 emulator.
+- [ ] Run PostgreSQL integration and emulator/device end-to-end sync checks.
+- [ ] Exercise Google OAuth/Drive with configured owner credentials; implement cloud scheduled backups if required.
+- [x] Add password-confirmed Android account deletion.
+- [ ] Finish editable Android user settings, custom-period offline reports, account editing, backup notifications, and history.
+- [ ] Configure production HTTPS/API domain, Google OAuth consent, and owner signing key before public deployment.
+- [x] Record final Android build output and verification results.
+- [ ] Commit the verified checkpoint.

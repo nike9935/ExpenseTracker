@@ -1,10 +1,18 @@
-# Expense Tracker
+# Pocket Ledger
 
-An offline-first personal finance system monorepo. The current checkpoint contains a FastAPI backend foundation with user-scoped transactions, categories, accounts, decimal summaries, refresh-token rotation, administrator financial-history endpoints, and a Next.js admin console scaffold. The Android directory contains a Compose project scaffold only; transaction storage and offline sync are not implemented yet.
+An offline-first expense tracker monorepo with an Android app, FastAPI backend, and separate Next.js admin panel. Android keeps records in Room and syncs through the API when available. Users can run the core tracker without signing in.
 
-## Run the API locally
+## Components
 
-Python 3.11+ is required. In PowerShell:
+- `android/`: Kotlin, Jetpack Compose/Material 3, Room, Retrofit/OkHttp, WorkManager, DataStore, Keystore token encryption, local exports and backup, and optional Google Drive app-folder backups.
+- `backend/`: FastAPI, SQLAlchemy, Alembic, user-scoped APIs, PostgreSQL-compatible schema, reports, exports, sync, and admin endpoints.
+- `admin/`: responsive Next.js/TypeScript admin console. Admin authorization is enforced by the API.
+
+See `docs/PROGRESS.md` for verified scope and remaining work.
+
+## Run the API
+
+Python 3.11+ is required. From the repository root in PowerShell:
 
 ```powershell
 cd backend
@@ -15,9 +23,11 @@ $env:JWT_SECRET = (python -c "import secrets; print(secrets.token_urlsafe(48))")
 uvicorn app.main:app --reload
 ```
 
-The default local database is SQLite. To use PostgreSQL, set `DATABASE_URL` to a PostgreSQL SQLAlchemy URL (for example `postgresql+psycopg://expense:expense@localhost:5432/expense`). `docker compose up -d db` starts the local PostgreSQL service.
+SQLite is the local default. For PostgreSQL, use the Compose service with `docker compose up -d db` and set `DATABASE_URL` (see `.env.example`). Use `alembic upgrade head` for schema migrations.
 
-Create an administrator with a unique password (16+ characters):
+Password recovery email requires `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, and optionally SMTP credentials; set `PUBLIC_APP_URL` to the deployed web origin so links resolve to `/reset`. Without SMTP, registration/login still work and reset requests return a configuration error.
+
+Provision the first administrator explicitly:
 
 ```powershell
 $env:ADMIN_EMAIL = "admin@example.com"
@@ -25,12 +35,26 @@ $env:ADMIN_PASSWORD = "use-a-long-unique-password"
 python scripts/create_admin.py
 ```
 
-## Admin console
+## Run the admin console
 
-Install Node.js with npm, then run `cd admin; npm install; npm run dev`. Configure `NEXT_PUBLIC_API_URL` if the API is not at `http://localhost:8000/api/v1`. Sign in using the provisioned administrator account. API authorization remains enforced on the server.
+```powershell
+cd admin
+npm install
+npm run dev
+```
 
-## Android
+The API defaults to `http://localhost:8000/api/v1`. Set `NEXT_PUBLIC_API_URL` if needed. Sign in with the provisioned admin.
 
-Open `android/` in Android Studio with JDK 17 and Android SDK 35. The current Android code is a visual Compose shell only and is not yet connected to the API or local persistence. Use the backend OpenAPI page at `/api/v1/openapi.json` and Swagger UI at `/docs`.
+## Build Android
 
-See `docs/PROGRESS.md` for verified scope and next steps. Never use the development JWT fallback in production; supply a high-entropy secret and terminate TLS at a trusted HTTPS endpoint.
+Open `android/` in Android Studio, or build with JDK 17 and Android SDK 35 using `android/gradlew.bat`. In this environment, set `JAVA_TOOL_OPTIONS=-Djdk.net.unixdomain.tmpdir=C:\Temp` before Gradle; see `docs/ENVIRONMENT.md`. Debug uses emulator API `http://10.0.2.2:8000/api/v1/`; release uses a placeholder URL that must be replaced for deployment.
+
+Configure Google Drive OAuth in Google Cloud and enable Drive API before using Drive backups. The integration stores JSON files in the hidden app-specific folder. It was compiled but has not been verified with a real OAuth account.
+
+## Verification
+
+- Backend: `cd backend; python -m pytest -q`
+- Admin: `cd admin; npm run build; npm audit --audit-level=moderate`
+- Android: `cd android; .\gradlew.bat testDebugUnitTest assembleDebug assembleRelease`
+
+Test/build status and environment limitations are recorded in `docs/TESTING.md` and `docs/ENVIRONMENT.md`. Use a high-entropy production `JWT_SECRET`, HTTPS, database backups, and a separately managed Android signing key. Do not commit secrets, private databases, or signing material.

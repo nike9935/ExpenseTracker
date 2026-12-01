@@ -1,24 +1,31 @@
 # Progress checkpoint — 2026-12-02
 
-## Completed and verified
+## Delivered
 
-- Empty workspace initialized as Git repository. Root commit `417ca1c` contains ignore rules and backend skeleton.
-- Python backend imports and serves a health endpoint. SQLAlchemy models cover users, refresh tokens, categories, accounts, transactions, and audit logs.
-- Registration/login use Argon2 password hashing. Access JWTs expire in 15 minutes; refresh tokens persist as hashes and rotate once.
-- Transaction list/create/update/soft-delete are scoped to the authenticated owner. Category/account references are ownership-checked. Summary uses Decimal.
-- Admin-only routes list users and read a user's transaction history with audit records.
-- Next.js admin source provides sign-in, user directory, and transaction-history view.
-- Android Compose/Gradle starter files created.
-- `python -m pytest -q` in `backend/`: 4 passed (health, user isolation/CRUD, decimal summary, refresh-token replay rejection).
+- FastAPI API with Argon2 accounts, short-lived JWT access tokens, rotating/revocable refresh tokens, password change and SMTP-backed one-time reset flow, password-confirmed account deletion, API tokens (hashed, scoped, expiring), account/category/transaction CRUD, reports, CSV/PDF export, JSON backup/merge restore, sync push/pull, and user settings.
+- Ownership checks are enforced in API lookups and references. Admin financial reads and administrative changes are recorded in audit logs; admin roles include super admin, admin, read-only admin, and user.
+- PostgreSQL-compatible SQLAlchemy models use `NUMERIC(14,2)` for money. Alembic initial and upgrade revisions are present. SQLite remains the zero-setup local/test option; Compose provides PostgreSQL 16.
+- Android Kotlin/Compose app with Room persistence, account/category/transaction management, transfers, date entry, local dashboard and search/filter, offline period reports (including custom dates and currency-separated totals), offline mutations, encrypted token storage, API-token create/list/revoke controls, refresh handling, sync workers, version conflict resolution, CSV/PDF/JSON exports, validated merge restore, configurable local backup intervals, and Google Drive app-folder backup/list/restore/disconnect controls.
+- Next.js admin console provides protected sign-in, currency-separated platform metrics, user search/status/role management, and audited financial history and audit-log views.
+- Environment setup is complete: JDK 17, Gradle wrapper 8.9, Android API 35 SDK/build tools, Node/npm, and Python test dependencies. Development build instructions and known platform workarounds are in `docs/ENVIRONMENT.md`.
 
-## Environment and build status
+## Verification completed
 
-- Windows 11; Python 3.11.9, Node 24.22.3, Docker 29.7.2, Git 2.56.
-- No Java/JDK, Gradle, Android SDK, npm, PostgreSQL client, or emulator found on PATH. Android APK and Next.js production build are therefore not verified.
-- Python packages FastAPI, SQLAlchemy, Alembic, Pydantic, PyJWT, Argon2, and httpx are present; pytest was installed for requested verification.
-- API currently defaults to local SQLite; production PostgreSQL URL is supported through `DATABASE_URL`. Compose database startup has not been verified.
+- Backend: `python -m pytest -q` — 14 passed. Two warnings originate from installed pytest/Starlette compatibility notices.
+- Admin: production Next.js build succeeded; `npm audit --audit-level=moderate` reported 0 vulnerabilities.
+- Android: `testDebugUnitTest assembleDebug assembleRelease` succeeded after the account deletion control was added. The debug APK installed and launched on the API 37 emulator (process observed running). Room tests cover persistence/minor units/tombstones, backup validation, and selected account currency/date behavior.
+- Google Drive authorization, upload, listing, expiration, and restore have not been exercised with a real Google account. Google Cloud OAuth setup is required (Android client matching package ID and signing certificate; Drive API enabled).
+- PostgreSQL service integration and a physical Android device run have not been exercised.
 
-## Known gaps / next action
+## Remaining limitations
 
-This is an initial foundation, not a complete expense tracker. Android is a static shell, with no Room persistence or API integration. Backend lacks robust account balances/transfers, edit/delete category/account routes, password recovery, scopes/personal API tokens, migration scripts, idempotent sync, backup/export, rate limiting, and comprehensive admin role management. Build out backend transactions/auth/reporting first, then Android data/offline path and admin workflows; rerun focused checks. Google Drive requires OAuth client configuration.
+- Password reset flow is implemented, but email delivery needs SMTP settings in `.env`. Android self-service deletion now requires password confirmation and removes the server account, local Room data, tokens, and scheduled local backup files. Backups exported by the user or stored in Google Drive are not removed automatically.
+- Android settings still show India currency/financial-year defaults instead of exposing all server setting controls. Rich account editing, scheduled backup notifications, and full backup-history browsing need further work. The admin panel does not yet have automated UI/component tests.
+- Scheduled local backup supports 6/12 hours, daily, weekly, and four-week intervals and retains up to ten internal app copies. Cloud scheduled backup is not configured; Drive backup is manual.
+- Google Drive backup uses app-private appDataFolder storage (not a visible Drive folder). No Google OAuth client secret is hardcoded; Google Cloud configuration must be completed externally.
+- Admin metrics expose currency-separated totals from the API; avoid interpreting cross-currency aggregate totals as a single currency.
+
+## Next
+
+Before production use, configure SMTP, Google OAuth, a real API hostname/TLS, and an Android signing key. Add the remaining mobile settings/reports/account-editing and backup notification/history controls, then run PostgreSQL integration and real-service sync/Drive checks.
 
