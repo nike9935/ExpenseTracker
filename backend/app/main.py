@@ -8,13 +8,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import create_engine, String, Boolean, DateTime, ForeignKey, Numeric, Text, select, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, Session, sessionmaker
 import jwt
-from pwdlib import PasswordHash
+from argon2 import PasswordHasher, exceptions as argon_exc
 
 DB_URL=os.getenv("DATABASE_URL", "sqlite:///./expense_tracker.db")
 engine=create_engine(DB_URL, connect_args={"check_same_thread":False} if DB_URL.startswith("sqlite") else {})
 SessionLocal=sessionmaker(engine, expire_on_commit=False)
 JWT_SECRET=os.getenv("JWT_SECRET", "dev-only-change-this-secret")
-password_hash=PasswordHash.recommended()
+password_hash=PasswordHasher()
 class Base(DeclarativeBase): pass
 class User(Base):
     __tablename__="users"
@@ -84,7 +84,9 @@ def db():
     with SessionLocal() as s: yield s
 def token(user:User,typ="access"):
     exp=datetime.now(timezone.utc).timestamp()+(900 if typ=="access" else 2592000)
-    return jwt.encode({"sub":user.id,"admin":user.is_admin,"typ":typ,"exp":exp},JWT_SECRET,algorithm="HS256")
+    return jwt.encode({"sub":user.id,"admin":user.is_admin,"typ":typ,"exp":exp,"jti":str(uuid.uuid4())},JWT_SECRET,algorithm="HS256")
+def remember_refresh(s:Session,user:User,value:str):
+    s.add(Refresh(user_id=user.id,token_hash=str(uuid.uuid5(uuid.NAMESPACE_OID,value))))
 def current(authorization:str|None=Header(None),s:Session=Depends(db)):
     if not authorization or not authorization.startswith("Bearer "): raise HTTPException(401,"Authentication required")
     try: p=jwt.decode(authorization[7:],JWT_SECRET,algorithms=["HS256"])
@@ -101,24 +103,25 @@ def health(): return {"status":"ok"}
 def register(x:RegisterIn,s:Session=Depends(db)):
     email=x.email.strip().lower()
     if s.scalar(select(User).where(User.email==email)): raise HTTPException(409,"Email already registered")
-    u=User(email=email,password=password_hash.hash(x.password)); s.add(u); s.commit(); s.refresh(u)
-    return {"access_token":token(u),"refresh_token":token(u,"refresh"),"token_type":"bearer","user_id":u.id}
+    u=User(email=email,password=password_hash.hash(x.password)); s.add(u); s.flush(); rt=token(u,"refresh"); remember_refresh(s,u,rt); s.commit(); s.refresh(u)
+    return {"access_token":token(u),"refresh_token":rt,"token_type":"bearer","user_id":u.id}
 @app.post("/api/v1/auth/login")
 def login(x:LoginIn,s:Session=Depends(db)):
     u=s.scalar(select(User).where(User.email==x.email.strip().lower()))
-    if not u or not u.active or not password_hash.verify(x.password,u.password): raise HTTPException(401,"Invalid credentials")
-    return {"access_token":token(u),"refresh_token":token(u,"refresh"),"token_type":"bearer","user_id":u.id}
+    if not u or not u.active or not password_hash.verify(u.password,x.password): raise HTTPException(401,"Invalid credentials")
+    rt=token(u,"refresh"); remember_refresh(s,u,rt); s.commit()
+    return {"access_token":token(u),"refresh_token":rt,"token_type":"bearer","user_id":u.id}
 @app.post("/api/v1/auth/refresh")
 def refresh(refresh_token:str,s:Session=Depends(db)):
     try: p=jwt.decode(refresh_token,JWT_SECRET,algorithms=["HS256"])
     except jwt.PyJWTError: raise HTTPException(401,"Invalid refresh token")
     if p.get("typ")!="refresh": raise HTTPException(401,"Invalid refresh token")
     digest=str(uuid.uuid5(uuid.NAMESPACE_OID,refresh_token)); old=s.scalar(select(Refresh).where(Refresh.token_hash==digest))
-    if old and old.revoked: raise HTTPException(401,"Refresh token revoked")
+    if not old or old.revoked: raise HTTPException(401,"Refresh token revoked or already rotated")
     u=s.get(User,p.get("sub"))
     if not u or not u.active: raise HTTPException(401,"Session unavailable")
-    if old: old.revoked=True
-    new=token(u,"refresh"); s.add(Refresh(user_id=u.id,token_hash=str(uuid.uuid5(uuid.NAMESPACE_OID,new)))); s.commit()
+    old.revoked=True
+    new=token(u,"refresh"); remember_refresh(s,u,new); s.commit()
     return {"access_token":token(u),"refresh_token":new,"token_type":"bearer"}
 @app.post("/api/v1/auth/logout")
 def logout(u:User=Depends(current),s:Session=Depends(db)): s.query(Refresh).filter_by(user_id=u.id).update({"revoked":True}); s.commit(); return {"ok":True}
@@ -183,3 +186,4 @@ def admin_transactions(user_id:str,s:Session=Depends(db),a:User=Depends(admin)):
 @app.get("/api/v1/admin/audit")
 def audit(s:Session=Depends(db),a:User=Depends(admin)):
     return list(s.scalars(select(Audit).order_by(Audit.at.desc()).limit(500)))
+
