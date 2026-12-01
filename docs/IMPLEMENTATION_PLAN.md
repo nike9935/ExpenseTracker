@@ -11,7 +11,7 @@
 - [ ] Run PostgreSQL integration and emulator/device end-to-end sync checks.
 - [ ] Exercise Google OAuth/Drive with configured owner credentials; implement cloud scheduled backups if required.
 - [x] Add password-confirmed Android account deletion.
-- [ ] Finish editable Android user settings, custom-period offline reports, account editing, backup notifications, and history.
+- [x] Add editable Android preferences, custom-period offline reports, account/category editing, scheduled backup notifications, and backup history/restore/delete.
 - [ ] Configure production HTTPS/API domain, Google OAuth consent, and owner signing key before public deployment.
 - [x] Record final Android build output and verification results.
-- [ ] Commit the verified checkpoint.
+- [ ] Commit the verified checkpoint after final verification.

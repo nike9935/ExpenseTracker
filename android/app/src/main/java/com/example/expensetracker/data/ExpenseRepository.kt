@@ -76,10 +76,10 @@ class ExpenseRepository(private val database:ExpenseDatabase,private val api:Exp
         return true
     }
     suspend fun delete(id:String)=dao.markDeleted(id,System.currentTimeMillis())
-    suspend fun addCategory(name:String,kind:String,color:String="#607d9b")=database.categories().put(CategoryEntity(UUID.randomUUID().toString(),name,kind,color))
-    suspend fun addAccount(name:String,kind:String,currency:String,openingBalance:String):Boolean {
+    suspend fun addCategory(id:String?,name:String,kind:String,color:String="#607d9b") { val old=id?.let{database.categories().get(it)};database.categories().put(CategoryEntity(id?:UUID.randomUUID().toString(),name,kind,color,needsSync=true,serverId=old?.serverId)) }
+    suspend fun saveAccount(id:String?,name:String,kind:String,currency:String,openingBalance:String):Boolean {
         val minor=try{BigDecimal(openingBalance.ifBlank{"0"}).movePointRight(2).longValueExact()}catch(_:Exception){return false}
-        database.accounts().put(AccountEntity(UUID.randomUUID().toString(),name,kind,currency.uppercase(),minor));return true
+        val old=id?.let{database.accounts().get(it)};database.accounts().put(AccountEntity(id?:UUID.randomUUID().toString(),name,kind,currency.uppercase(),minor,needsSync=true,serverId=old?.serverId));return true
     }
     suspend fun archiveCategory(id:String)=database.categories().archive(id)
     suspend fun archiveAccount(id:String)=database.accounts().archive(id)
@@ -103,19 +103,21 @@ class ExpenseRepository(private val database:ExpenseDatabase,private val api:Exp
             if(local.archived){if(local.needsSync&&local.serverId!=null)api.archiveCategory(local.serverId);if(local.serverId!=null)database.categories().markSynced(local.id,local.serverId)else database.categories().clearPending(local.id);return@forEach}
             val remote=local.serverId?.let { id->remoteCategories.firstOrNull{it.id==id} } ?: remoteCategories.firstOrNull { it.name.equals(local.name,true)&&it.kind==local.kind }
             if(local.serverId!=null&&remote==null){database.categories().remoteArchived(local.id);return@forEach}
-            val saved=remote ?: api.createCategory(CategoryBody(local.name,local.kind,local.color))
+            val body=CategoryBody(local.name,local.kind,local.color)
+            val saved=when { remote!=null&&local.needsSync&&local.serverId!=null->api.updateCategory(remote.id,body);remote!=null->remote;else->api.createCategory(body) }
             database.categories().markSynced(local.id,saved.id)
         }
-        remoteCategories.forEach { remote -> if(database.categories().byName(remote.name,remote.kind)==null)database.categories().put(CategoryEntity("server:${remote.id}",remote.name,remote.kind,remote.color,needsSync=false,serverId=remote.id)) }
+        remoteCategories.forEach { remote -> if(database.categories().allForSync().none{it.serverId==remote.id})database.categories().put(CategoryEntity("server:${remote.id}",remote.name,remote.kind,remote.color,needsSync=false,serverId=remote.id)) }
         val remoteAccounts=api.accounts()
         database.accounts().allForSync().forEach { local ->
             if(local.archived){if(local.needsSync&&local.serverId!=null)api.archiveAccount(local.serverId);if(local.serverId!=null)database.accounts().markSynced(local.id,local.serverId)else database.accounts().clearPending(local.id);return@forEach}
             val remote=local.serverId?.let { id->remoteAccounts.firstOrNull{it.id==id} } ?: remoteAccounts.firstOrNull { it.name.equals(local.name,true)&&it.kind==local.kind }
             if(local.serverId!=null&&remote==null){database.accounts().remoteArchived(local.id);return@forEach}
-            val saved=remote ?: api.createAccount(AccountBody(local.name,local.kind,local.currency,BigDecimal.valueOf(local.openingBalanceMinor,2).toPlainString()))
+            val body=AccountBody(local.name,local.kind,local.currency,BigDecimal.valueOf(local.openingBalanceMinor,2).toPlainString())
+            val saved=when { remote!=null&&local.needsSync&&local.serverId!=null->api.updateAccount(remote.id,body);remote!=null->remote;else->api.createAccount(body) }
             database.accounts().markSynced(local.id,saved.id)
         }
-        remoteAccounts.forEach { remote -> if(database.accounts().byName(remote.name,remote.kind)==null)database.accounts().put(AccountEntity("server:${remote.id}",remote.name,remote.kind,remote.currency,needsSync=false,serverId=remote.id)) }
+        remoteAccounts.forEach { remote -> if(database.accounts().allForSync().none{it.serverId==remote.id})database.accounts().put(AccountEntity("server:${remote.id}",remote.name,remote.kind,remote.currency,needsSync=false,serverId=remote.id)) }
     }
     suspend fun synchronize() {
         syncDictionaries()

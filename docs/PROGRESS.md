@@ -2,30 +2,27 @@
 
 ## Delivered
 
-- FastAPI API with Argon2 accounts, short-lived JWT access tokens, rotating/revocable refresh tokens, password change and SMTP-backed one-time reset flow, password-confirmed account deletion, API tokens (hashed, scoped, expiring), account/category/transaction CRUD, reports, CSV/PDF export, JSON backup/merge restore, sync push/pull, and user settings.
-- Ownership checks are enforced in API lookups and references. Admin financial reads and administrative changes are recorded in audit logs; admin roles include super admin, admin, read-only admin, and user.
-- PostgreSQL-compatible SQLAlchemy models use `NUMERIC(14,2)` for money. Alembic initial and upgrade revisions are present. SQLite remains the zero-setup local/test option; Compose provides PostgreSQL 16.
-- Android Kotlin/Compose app with Room persistence, account/category/transaction management, transfers, date entry, local dashboard and search/filter, offline period reports (including custom dates and currency-separated totals), offline mutations, encrypted token storage, API-token create/list/revoke controls, refresh handling, sync workers, version conflict resolution, CSV/PDF/JSON exports, validated merge restore, configurable local backup intervals, and Google Drive app-folder backup/list/restore/disconnect controls.
-- Next.js admin console provides protected sign-in, currency-separated platform metrics, user search/status/role management, and audited financial history and audit-log views.
-- Environment setup is complete: JDK 17, Gradle wrapper 8.9, Android API 35 SDK/build tools, Node/npm, and Python test dependencies. Development build instructions and known platform workarounds are in `docs/ENVIRONMENT.md`.
+- FastAPI API with Argon2 authentication, JWT access and rotating refresh tokens, password reset, account deletion, personal API tokens, owner-isolated CRUD, transfers, Decimal reports, exports, validated backup restore, sync, user settings, admin roles and audit logs.
+- PostgreSQL-compatible SQLAlchemy models use `NUMERIC(14,2)` for money. Alembic migrations currently reach `0004_audit_details`; Compose defines PostgreSQL 16. SQLite is used for local development and automated API tests.
+- Android Kotlin/Compose app uses Room as the local source of truth. It supports offline transactions, accounts, categories and transfers; sync queue/conflicts; API tokens; CSV/PDF/JSON export and restore; configurable local backup scheduling, backup history/restore/delete, completion notifications, manual Drive backup actions, password-confirmed account deletion, editable currency/FY/date/theme preferences, and local reports for preset/custom ranges with currency-separated totals.
+- Next.js admin console supports authentication, user search/status/role controls, currency-separated platform metrics, and audited per-user financial history, date/currency/type/category/account filters, category reports, settings, and audit history.
+- Development dependencies are installed: Python, Node/npm, JDK 17, Android SDK API 35, Gradle wrapper 8.9. See `docs/ENVIRONMENT.md`.
 
 ## Verification completed
 
-- Backend: `python -m pytest -q` — 14 passed. Two warnings originate from installed pytest/Starlette compatibility notices.
+- Backend: `python -m pytest -q` — 15 passed. `python -m compileall -q app migrations` passed. Fresh SQLite Alembic upgrade reached `0004_audit_details`.
 - Admin: production Next.js build succeeded; `npm audit --audit-level=moderate` reported 0 vulnerabilities.
-- Android: `testDebugUnitTest assembleDebug assembleRelease` succeeded after the account deletion control was added. The debug APK installed and launched on the API 37 emulator (process observed running). Room tests cover persistence/minor units/tombstones, backup validation, and selected account currency/date behavior.
-- Google Drive authorization, upload, listing, expiration, and restore have not been exercised with a real Google account. Google Cloud OAuth setup is required (Android client matching package ID and signing certificate; Drive API enabled).
-- PostgreSQL service integration and a physical Android device run have not been exercised.
+- Android: `testDebugUnitTest assembleDebug assembleRelease` succeeded. Debug APK installed and the app resumed on the API 37 emulator. Captured reports and settings screens show the app rendered; a transient Android System UI “isn't responding” prompt appeared during the emulator's cold start and was dismissed. This does not establish end-to-end account/sync behavior.
+- Room unit tests cover persistence, minor-unit amounts/tombstones, backup validation, and selected currency/date behavior.
 
-## Remaining limitations
+## External or remaining limitations
 
-- Password reset flow is implemented, but email delivery needs SMTP settings in `.env`. Android self-service deletion now requires password confirmation and removes the server account, local Room data, tokens, and scheduled local backup files. Backups exported by the user or stored in Google Drive are not removed automatically.
-- Android settings still show India currency/financial-year defaults instead of exposing all server setting controls. Rich account editing, scheduled backup notifications, and full backup-history browsing need further work. The admin panel does not yet have automated UI/component tests.
-- Scheduled local backup supports 6/12 hours, daily, weekly, and four-week intervals and retains up to ten internal app copies. Cloud scheduled backup is not configured; Drive backup is manual.
-- Google Drive backup uses app-private appDataFolder storage (not a visible Drive folder). No Google OAuth client secret is hardcoded; Google Cloud configuration must be completed externally.
-- Admin metrics expose currency-separated totals from the API; avoid interpreting cross-currency aggregate totals as a single currency.
+- PostgreSQL/Compose service integration, a physical-device run, process-kill/reboot sync recovery, and complete authenticated Android-to-API sync have not been exercised.
+- Google OAuth/Drive upload, listing, expiry, and restore need owner-provided Google Cloud configuration and a live account. Drive backup is manual; local scheduled backup is independent.
+- Scheduled local intervals use fixed elapsed days for long intervals (30/60/90 days), not calendar-month recurrence. A start date/time can be selected; retention keeps up to ten app-private copies.
+- Password reset email requires SMTP settings. Production API hostname/TLS, Google OAuth consent, and Android signing key require deployment-owner configuration.
+- Admin automated UI/component tests are not present. Platform financial totals are separated by currency; totals across currencies must not be interpreted as one amount.
 
-## Next
+## Resuming
 
-Before production use, configure SMTP, Google OAuth, a real API hostname/TLS, and an Android signing key. Add the remaining mobile settings/reports/account-editing and backup notification/history controls, then run PostgreSQL integration and real-service sync/Drive checks.
-
+Use `docs/TESTING.md` for verification commands and `docs/ENVIRONMENT.md` for installed tool paths. Configure external credentials/services only in local environment files; do not commit secrets, user databases, or signing keys.

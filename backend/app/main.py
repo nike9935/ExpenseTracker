@@ -37,7 +37,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
 
-from sqlalchemy import create_engine, String, Boolean, DateTime, ForeignKey, Numeric, Text, select, func, case, UniqueConstraint, text
+from sqlalchemy import create_engine, String, Boolean, DateTime, ForeignKey, Numeric, Text, select, func, case, UniqueConstraint, text, JSON as JsonType
 
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, Session, sessionmaker
 
@@ -216,6 +216,8 @@ class Audit(Base):
     action:Mapped[str]=mapped_column(String)
 
     target_user:Mapped[str|None]=mapped_column(String,nullable=True)
+
+    details:Mapped[dict]=mapped_column(JsonType,default=dict)
 
     at:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
 
@@ -977,13 +979,21 @@ def admin_users(s:Session=Depends(db),a:User=Depends(admin),search:str|None=None
 
 @app.get("/api/v1/admin/users/{user_id}/transactions",response_model=list[TxOut])
 
-def admin_transactions(user_id:str,s:Session=Depends(db),a:User=Depends(admin)):
+def admin_transactions(user_id:str,start:datetime|None=None,end:datetime|None=None,currency:str|None=None,kind:str|None=None,category_id:str|None=None,account_id:str|None=None,limit:int=Query(500,ge=1,le=1000),offset:int=Query(0,ge=0),s:Session=Depends(db),a:User=Depends(admin)):
 
     if not s.get(User,user_id):raise HTTPException(404,"User not found")
 
-    s.add(Audit(admin_id=a.id,action="view_financial_data",target_user=user_id));s.commit()
+    q=select(Transaction).where(Transaction.user_id==user_id,Transaction.deleted_at.is_(None))
+    if start:q=q.where(Transaction.occurred_at>=start)
+    if end:q=q.where(Transaction.occurred_at<end)
+    if currency:q=q.where(Transaction.currency==currency.upper())
+    if kind:q=q.where(Transaction.kind==kind)
+    if category_id:q=q.where(Transaction.category_id==category_id)
+    if account_id:q=q.where((Transaction.account_id==account_id)|(Transaction.to_account_id==account_id))
+    rows=list(s.scalars(q.order_by(Transaction.occurred_at.desc()).limit(limit).offset(offset)))
+    s.add(Audit(admin_id=a.id,action="view_financial_data",target_user=user_id,details={"start":start.isoformat() if start else None,"end":end.isoformat() if end else None,"currency":currency,"kind":kind,"category_id":category_id,"account_id":account_id,"count":len(rows)}));s.commit()
 
-    return list(s.scalars(select(Transaction).where(Transaction.user_id==user_id).order_by(Transaction.occurred_at.desc())))
+    return rows
 
 @app.get("/api/v1/admin/overview")
 
@@ -1012,7 +1022,7 @@ def admin_overview(s:Session=Depends(db),a:User=Depends(admin)):
 
 @app.get("/api/v1/admin/users/{user_id}/summary")
 
-def admin_user_summary(user_id:str,start:datetime|None=None,end:datetime|None=None,currency:str="INR",s:Session=Depends(db),a:User=Depends(admin)):
+def admin_user_summary(user_id:str,start:datetime|None=None,end:datetime|None=None,currency:str="INR",kind:str|None=None,category_id:str|None=None,account_id:str|None=None,s:Session=Depends(db),a:User=Depends(admin)):
 
     if not s.get(User,user_id):raise HTTPException(404,"User not found")
 
@@ -1021,14 +1031,30 @@ def admin_user_summary(user_id:str,start:datetime|None=None,end:datetime|None=No
     if start:q=q.where(Transaction.occurred_at>=start)
 
     if end:q=q.where(Transaction.occurred_at<end)
+    if kind:q=q.where(Transaction.kind==kind)
+    if category_id:q=q.where(Transaction.category_id==category_id)
+    if account_id:q=q.where((Transaction.account_id==account_id)|(Transaction.to_account_id==account_id))
 
     sums={k:Decimal(v or 0) for k,v in s.execute(q.group_by(Transaction.kind))}
 
     income=sums.get("income",Decimal(0));expense=sums.get("expense",Decimal(0))
 
-    s.add(Audit(admin_id=a.id,action="view_financial_summary",target_user=user_id));s.commit()
+    s.add(Audit(admin_id=a.id,action="view_financial_summary",target_user=user_id,details={"start":start.isoformat() if start else None,"end":end.isoformat() if end else None,"currency":currency.upper(),"kind":kind,"category_id":category_id,"account_id":account_id}));s.commit()
 
     return {"currency":currency.upper(),"income":format(income,"f"),"expenses":format(expense,"f"),"savings":format(income-expense,"f")}
+
+@app.get("/api/v1/admin/users/{user_id}/reports/categories")
+def admin_user_category_report(user_id:str,start:datetime|None=None,end:datetime|None=None,currency:str="INR",kind:str="expense",s:Session=Depends(db),a:User=Depends(admin)):
+    if not s.get(User,user_id):raise HTTPException(404,"User not found")
+    q=select(Transaction.category_id,func.sum(Transaction.amount)).where(Transaction.user_id==user_id,Transaction.deleted_at.is_(None),Transaction.kind==kind,Transaction.currency==currency.upper())
+    if start:q=q.where(Transaction.occurred_at>=start)
+    if end:q=q.where(Transaction.occurred_at<end)
+    sums={category_id:Decimal(amount or 0) for category_id,amount in s.execute(q.group_by(Transaction.category_id))}
+    category_rows={row.id:row.name for row in s.scalars(select(Category).where(Category.user_id==user_id))}
+    result=[{"category_id":category_id,"category":category_rows.get(category_id,"Uncategorized"),"amount":format(amount,"f")} for category_id,amount in sums.items()]
+    result.sort(key=lambda row:Decimal(row["amount"]),reverse=True)
+    s.add(Audit(admin_id=a.id,action="view_category_report",target_user=user_id,details={"start":start.isoformat() if start else None,"end":end.isoformat() if end else None,"currency":currency.upper(),"kind":kind}));s.commit()
+    return {"currency":currency.upper(),"kind":kind,"categories":result}
 
 @app.delete("/api/v1/admin/users/{user_id}")
 def admin_delete_user(user_id:str,s:Session=Depends(db),a:User=Depends(admin)):
@@ -1097,6 +1123,13 @@ def admin_user_accounts(user_id:str,s:Session=Depends(db),a:User=Depends(admin))
         amount=s.scalar(select(func.sum(case((Transaction.kind=="income",Transaction.amount),else_=0)-case((Transaction.kind=="expense",Transaction.amount),else_=0)+case((Transaction.to_account_id==account.id,Transaction.amount),else_=0)-case((Transaction.account_id==account.id,Transaction.amount),else_=0))).where(Transaction.user_id==user_id,Transaction.deleted_at.is_(None),((Transaction.account_id==account.id)|(Transaction.to_account_id==account.id)))) or Decimal(0)
         result.append({"id":account.id,"name":account.name,"kind":account.kind,"currency":account.currency,"balance":format(Decimal(account.opening_balance or 0)+Decimal(amount),"f")})
     s.add(Audit(admin_id=a.id,action="view_user_accounts",target_user=user_id));s.commit();return result
+
+@app.get("/api/v1/admin/users/{user_id}/settings")
+def admin_user_settings(user_id:str,s:Session=Depends(db),a:User=Depends(admin)):
+    if not s.get(User,user_id):raise HTTPException(404,"User not found")
+    row=s.scalar(select(UserSettings).where(UserSettings.user_id==user_id))
+    result={"currency":row.currency,"financial_year_start_month":row.financial_year_start_month,"date_format":row.date_format,"theme":row.theme,"notifications":row.notifications} if row else {"currency":"INR","financial_year_start_month":4,"date_format":"dd/MM/yyyy","theme":"system","notifications":True}
+    s.add(Audit(admin_id=a.id,action="view_user_settings",target_user=user_id));s.commit();return result
 
 @app.get("/api/v1/admin/audit")
 

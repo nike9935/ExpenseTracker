@@ -127,3 +127,24 @@ def test_user_can_delete_own_account_only_after_password_confirmation():
     assert client.request('DELETE','/api/v1/auth/account',headers=h,json={'password':'wrong-password'}).status_code==400
     assert client.request('DELETE','/api/v1/auth/account',headers=h,json={'password':'strong-pass-del'}).json()['ok']
     assert client.post('/api/v1/auth/login',json={'email':email,'password':'strong-pass-del'}).status_code==401
+
+def test_admin_financial_filters_category_report_and_audit_details():
+    user=client.post('/api/v1/auth/register',json={'email':f'filter-{uuid4()}@test.invalid','password':'strong-pass-filter'}).json();headers={'Authorization':'Bearer '+user['access_token']}
+    category=client.post('/api/v1/categories',headers=headers,json={'name':'Groceries','kind':'expense','color':'#228844'}).json()
+    account=client.post('/api/v1/accounts',headers=headers,json={'name':'Wallet','kind':'cash','currency':'USD','opening_balance':'0.00'}).json()
+    update_category=client.put('/api/v1/categories/'+category['id'],headers=headers,json={'name':'Food','kind':'expense','color':'#228844'});assert update_category.status_code==200 and update_category.json()['name']=='Food'
+    update_account=client.put('/api/v1/accounts/'+account['id'],headers=headers,json={'name':'Travel wallet','kind':'cash','currency':'USD','opening_balance':'5.00'});assert update_account.status_code==200 and update_account.json()['name']=='Travel wallet'
+    other=client.post('/api/v1/auth/register',json={'email':f'filter-other-{uuid4()}@test.invalid','password':'strong-pass-other'}).json();other_headers={'Authorization':'Bearer '+other['access_token']}
+    assert client.put('/api/v1/accounts/'+account['id'],headers=other_headers,json={'name':'Stolen','kind':'cash','currency':'USD','opening_balance':'0'}).status_code==404
+    tx_date='2024-06-15T12:00:00+00:00'
+    tx=client.post('/api/v1/transactions',headers=headers,json={'kind':'expense','amount':'19.25','currency':'USD','occurred_at':tx_date,'category_id':category['id'],'account_id':account['id'],'notes':'market'});assert tx.status_code==200,tx.text
+    with SessionLocal() as db:
+        admin=User(email=f'filter-admin-{uuid4()}@test.invalid',password=password_hash.hash('strong-admin-filter'),is_admin=True,role='super_admin');db.add(admin);db.commit();db.refresh(admin);admin_id=admin.id;admin_token=token(admin)
+    ah={'Authorization':'Bearer '+admin_token};period='start=2024-06-01T00%3A00%3A00%2B00%3A00&end=2024-07-01T00%3A00%3A00%2B00%3A00&currency=USD'
+    result=client.get(f"/api/v1/admin/users/{user['user_id']}/reports/categories?{period}",headers=ah)
+    assert result.status_code==200 and result.json()['categories']==[{'category_id':category['id'],'category':'Food','amount':'19.25'}]
+    filtered=client.get(f"/api/v1/admin/users/{user['user_id']}/transactions?{period}&account_id={account['id']}",headers=ah)
+    assert filtered.status_code==200 and [row['id'] for row in filtered.json()]==[tx.json()['id']]
+    with SessionLocal() as db:
+        audit=db.scalar(select(Audit).where(Audit.admin_id==admin_id,Audit.target_user==user['user_id'],Audit.action=='view_financial_data').order_by(Audit.at.desc()))
+        assert audit is not None and audit.details['currency']=='USD' and audit.details['account_id']==account['id']

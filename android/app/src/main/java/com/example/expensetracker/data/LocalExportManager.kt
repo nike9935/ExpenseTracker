@@ -30,10 +30,12 @@ object LocalExportManager {
         doc.finishPage(page!!);val out=ByteArrayOutputStream();doc.writeTo(out);doc.close();return out.toByteArray()
     }
 }
-fun scheduleLocalBackup(context:Context,enabled:Boolean,intervalHours:Int=24) {
+fun scheduleLocalBackup(context:Context,enabled:Boolean,intervalHours:Int=24,startAt:Long=System.currentTimeMillis(),preferredHour:Int=9,preferredMinute:Int=0) {
     val work=WorkManager.getInstance(context)
     if(!enabled){work.cancelUniqueWork("scheduled-local-backup");return}
-    val hours=intervalHours.coerceIn(6,24*28)
-    val request=PeriodicWorkRequestBuilder<com.example.expensetracker.sync.BackupWorker>(hours.toLong(),TimeUnit.HOURS).setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build()).setBackoffCriteria(BackoffPolicy.EXPONENTIAL,30,TimeUnit.MINUTES).build()
+    val hours=intervalHours.coerceIn(6,24*90)
+    val firstRun=java.util.Calendar.getInstance().apply{timeInMillis=startAt;set(java.util.Calendar.HOUR_OF_DAY,preferredHour.coerceIn(0,23));set(java.util.Calendar.MINUTE,preferredMinute.coerceIn(0,59));set(java.util.Calendar.SECOND,0);set(java.util.Calendar.MILLISECOND,0);if(timeInMillis<System.currentTimeMillis())add(java.util.Calendar.DAY_OF_YEAR,1)}.timeInMillis
+    val delay=(firstRun-System.currentTimeMillis()).coerceAtLeast(0L)
+    val request=PeriodicWorkRequestBuilder<com.example.expensetracker.sync.BackupWorker>(hours.toLong(),TimeUnit.HOURS).setInitialDelay(delay,TimeUnit.MILLISECONDS).setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build()).setBackoffCriteria(BackoffPolicy.EXPONENTIAL,30,TimeUnit.MINUTES).build()
     work.enqueueUniquePeriodicWork("scheduled-local-backup",ExistingPeriodicWorkPolicy.UPDATE,request)
 }

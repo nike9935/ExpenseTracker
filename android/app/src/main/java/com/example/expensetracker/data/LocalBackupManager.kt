@@ -51,7 +51,7 @@ class LocalBackupManager(private val context:Context,private val database:Expens
         val directory=File(context.filesDir,"scheduled-backups").apply{mkdirs()}
         val file=File(directory,"expense-${System.currentTimeMillis()}.json");file.writeText(exportJson())
         directory.listFiles()?.sortedByDescending{it.lastModified()}?.drop(10)?.forEach{it.delete()}
-        context.getSharedPreferences("backup_history",Context.MODE_PRIVATE).edit().putString("last_file",file.name).putLong("last_at",file.lastModified()).putString("last_status","success").apply()
+        context.getSharedPreferences("backup_history",Context.MODE_PRIVATE).edit().putString("last_file",file.name).putLong("last_at",file.lastModified()).putString("last_status","success").putString("last_error","").apply()
         file
     }
 }
