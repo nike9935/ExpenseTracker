@@ -9,7 +9,7 @@
 - Admin-only routes list users and read a user's transaction history with audit records.
 - Next.js admin source provides sign-in, user directory, and transaction-history view.
 - Android Compose/Gradle starter files created.
-- `python -m pytest -q` in `backend/`: 3 passed (health, user isolation/CRUD, decimal summary).
+- `python -m pytest -q` in `backend/`: 4 passed (health, user isolation/CRUD, decimal summary, refresh-token replay rejection).
 
 ## Environment and build status
 
@@ -21,3 +21,4 @@
 ## Known gaps / next action
 
 This is an initial foundation, not a complete expense tracker. Android is a static shell, with no Room persistence or API integration. Backend lacks robust account balances/transfers, edit/delete category/account routes, password recovery, scopes/personal API tokens, migration scripts, idempotent sync, backup/export, rate limiting, and comprehensive admin role management. Build out backend transactions/auth/reporting first, then Android data/offline path and admin workflows; rerun focused checks. Google Drive requires OAuth client configuration.
+
