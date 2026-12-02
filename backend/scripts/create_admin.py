@@ -1,6 +1,7 @@
 """Create or promote the explicitly configured first super administrator."""
 
 import os
+from getpass import getpass
 
 from sqlalchemy import select
 
@@ -9,15 +10,17 @@ from app.main import SessionLocal, User, password_hash
 
 def main() -> None:
     email = os.environ.get("ADMIN_EMAIL", "").strip().lower()
-    password = os.environ.get("ADMIN_PASSWORD", "")
-    if not email or not password:
-        raise SystemExit("Set ADMIN_EMAIL and ADMIN_PASSWORD in the environment before running.")
-    if len(password) < 14:
-        raise SystemExit("ADMIN_PASSWORD must be at least 14 characters.")
+    if not email:
+        email = input("Administrator email: ").strip().lower()
+    if not email:
+        raise SystemExit("Administrator email is required.")
 
     with SessionLocal() as session:
         user = session.scalar(select(User).where(User.email == email))
         if user is None:
+            password = os.environ.get("ADMIN_PASSWORD") or getpass("New administrator password (input hidden): ")
+            if len(password) < 14:
+                raise SystemExit("The new administrator password must be at least 14 characters.")
             user = User(email=email, password=password_hash.hash(password))
             session.add(user)
         user.is_admin = True

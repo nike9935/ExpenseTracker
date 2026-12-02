@@ -28,13 +28,11 @@ Render's free web services sleep after 15 minutes without traffic and can take a
 
 ## 3. Create the first administrator
 
-Register the account you want to administer using the app/API, then run the promotion script from a trusted computer with backend dependencies installed and network access to Supabase. Set these values only in your local terminal environment; do not commit or paste them into chat:
+Register the account you want to administer using the app/API, then run the promotion script from a trusted computer with backend dependencies installed and network access to Supabase. It prompts for an email and promotes a matching existing account without changing its password. If the account does not exist, it creates one and asks for a new 14+ character password through a hidden prompt. Set only the database URL locally; never commit or paste it into chat:
 
 ```powershell
 cd backend
 $env:DATABASE_URL = "<Supabase Session pooler URL>"
-$env:ADMIN_EMAIL = "<the registered account email>"
-$env:ADMIN_PASSWORD = "<at least 14 characters>"
 python -m scripts.create_admin
 ```
 
@@ -42,14 +40,14 @@ The script creates the account if it does not exist, or promotes the matching ex
 
 ## 4. Point Android at the live API
 
-Use the actual API origin and build a release APK:
+Use the actual API origin to build a test APK signed with the local debug key:
 
 ```powershell
 cd android
-.\gradlew.bat assembleRelease -PexpenseApiBaseUrl="https://<API-SERVICE-HOST>/api/v1/"
+.\gradlew.bat assembleDebug -PexpenseApiBaseUrl="https://<API-SERVICE-HOST>/api/v1/"
 ```
 
-The resulting APK is `android/app/build/outputs/apk/release/app-release-unsigned.apk`. It is unsigned until you configure an owner-controlled Android signing key. Debug builds continue to use the local emulator endpoint. `EXPENSE_API_BASE_URL` is also accepted as a Gradle environment variable for release builds.
+Install `android/app/build/outputs/apk/debug/app-debug.apk` on a test phone (copy it to the phone or use `adb install -r <apk-path>`). For a production release, configure your owner-controlled signing key and run `.\gradlew.bat assembleRelease -PexpenseApiBaseUrl="https://<API-SERVICE-HOST>/api/v1/"`; the resulting unsigned APK must be signed before distribution. Without a supplied URL, debug defaults to the emulator API and release defaults to a placeholder. `EXPENSE_API_BASE_URL` is also accepted as a Gradle environment variable.
 
 ## 5. Configure Google Drive backups
 

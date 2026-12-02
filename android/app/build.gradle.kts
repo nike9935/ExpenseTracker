@@ -6,7 +6,7 @@ android { namespace = "com.example.expensetracker"; compileSdk = 35
     buildFeatures { compose = true; buildConfig = true }
     testOptions { unitTests.isIncludeAndroidResources = true }
     val configuredApiUrl = providers.gradleProperty("expenseApiBaseUrl").orElse(providers.environmentVariable("EXPENSE_API_BASE_URL"))
-    buildTypes { debug { manifestPlaceholders["usesCleartextTraffic"]="true"; buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:8000/api/v1/\"") }; release { manifestPlaceholders["usesCleartextTraffic"]="false"; isMinifyEnabled = false; buildConfigField("String", "API_BASE_URL", "\"${configuredApiUrl.getOrElse("https://api.example.com/api/v1/")}\"") } }
+    buildTypes { debug { manifestPlaceholders["usesCleartextTraffic"]="true"; buildConfigField("String", "API_BASE_URL", "\"${configuredApiUrl.getOrElse("http://10.0.2.2:8000/api/v1/")}\"") }; release { manifestPlaceholders["usesCleartextTraffic"]="false"; isMinifyEnabled = false; buildConfigField("String", "API_BASE_URL", "\"${configuredApiUrl.getOrElse("https://api.example.com/api/v1/")}\"") } }
 }
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 dependencies {
