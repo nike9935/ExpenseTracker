@@ -10,6 +10,8 @@ An offline-first expense tracker monorepo with an Android app, FastAPI backend, 
 
 See `docs/PROGRESS.md` for verified scope and remaining work.
 
+For managed hosting with Supabase PostgreSQL and Render API/admin services, follow `docs/DEPLOYMENT_SUPABASE_RENDER.md` and the root `render.yaml` Blueprint.
+
 ## Run the API
 
 Python 3.11+ is required. From the repository root in PowerShell:

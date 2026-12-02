@@ -14,4 +14,6 @@
 - [x] Add editable Android preferences, custom-period offline reports, account/category editing, scheduled backup notifications, and backup history/restore/delete.
 - [ ] Configure production HTTPS/API domain, Google OAuth consent, and owner signing key before public deployment.
 - [x] Record final Android build output and verification results.
-- [ ] Commit the verified checkpoint after final verification.
+- [x] Prepare Supabase/Render deployment Blueprint, PostgreSQL driver/TLS URL handling, production API URL build configuration, and first-admin provisioning script.
+- [ ] Create owner Supabase/Render projects, set private service values, perform live migrations and integration checks, configure Google OAuth, and sign the release APK.
+- [x] Commit the verified checkpoint after final verification.

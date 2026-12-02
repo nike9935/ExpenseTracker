@@ -45,9 +45,11 @@ import jwt
 
 from argon2 import PasswordHasher, exceptions as argon_exc
 
+from app.database_url import normalize_database_url
 
 
-DB_URL=os.getenv("DATABASE_URL", "sqlite:///./expense_tracker.db")
+
+DB_URL=normalize_database_url(os.getenv("DATABASE_URL", "sqlite:///./expense_tracker.db"))
 
 engine=create_engine(DB_URL, connect_args={"check_same_thread":False} if DB_URL.startswith("sqlite") else {})
 

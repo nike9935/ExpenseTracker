@@ -1,10 +1,12 @@
 import os
 from alembic import context
 from sqlalchemy import engine_from_config, pool
+from app.database_url import normalize_database_url
 os.environ["AUTO_CREATE_SCHEMA"]="false"
 from app.main import Base
 config=context.config
 url=os.getenv("DATABASE_URL")
+if url: url=normalize_database_url(url)
 if url: config.set_main_option("sqlalchemy.url",url.replace("%","%%"))
 target_metadata=Base.metadata
 def run_migrations_offline():
